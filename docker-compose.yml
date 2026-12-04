@@ -1,0 +1,63 @@
+name: uav-fleet-debrief
+
+services:
+  backend:
+    build:
+      context: ./backend
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+    image: uav-fleet-backend:1.0.0
+    environment:
+      APP_NAME: "UAV Fleet Flight-Debrief & Fault Diagnostics Platform"
+      APP_VERSION: "1.0.0"
+      DATA_DIR: /data
+      REPORT_DIR: /data/reports
+      MAX_UPLOAD_MB: "256"
+      MAX_LOGS: "100"
+      MAX_BATCH: "100"
+      RATE_LIMIT: "120"
+      REPLAY_RATE_HZ: "50"
+      AUTH_REQUIRED: "${AUTH_REQUIRED:-false}"
+      API_KEYS: "${API_KEYS:-}"
+      CORS_ORIGINS: "http://localhost:3000,http://127.0.0.1:3000"
+    volumes:
+      - uav-data:/data
+    expose:
+      - "8000"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - uav-internal
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://backend:8000
+    image: uav-fleet-frontend:1.0.0
+    environment:
+      BACKEND_URL: http://backend:8000
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - uav-internal
+
+volumes:
+  uav-data:
+
+networks:
+  uav-internal:
+    driver: bridge
+    internal: true

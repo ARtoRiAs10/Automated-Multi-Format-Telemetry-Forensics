@@ -1,0 +1,20 @@
+{
+  "title": "UAV Fleet Debrief",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "HTTP request rate",
+      "targets": [{ "expr": "sum(rate(uav_http_requests_total[5m]))", "legendFormat": "req/s" }]
+    },
+    {
+      "type": "timeseries",
+      "title": "Request latency p95",
+      "targets": [{ "expr": "uav_http_request_duration_seconds_p95", "legendFormat": "p95" }]
+    },
+    {
+      "type": "stat",
+      "title": "Requests by status",
+      "targets": [{ "expr": "sum by (status) (uav_http_requests_total)", "legendFormat": "{{status}}" }]
+    }
+  ]
+}

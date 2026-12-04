@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "uav-fleet.fullname" . }}-config
+  labels:
+    {{- include "uav-fleet.labels" . | nindent 4 }}
+data:
+  APP_NAME: "UAV Fleet Flight-Debrief & Fault Diagnostics Platform"
+  APP_VERSION: {{ .Chart.AppVersion | quote }}
+  DATA_DIR: /data
+  REPORT_DIR: /data/reports
+  MAX_UPLOAD_MB: "256"
+  MAX_LOGS: "100"
+  REPLAY_RATE_HZ: "50"
+  AUTH_REQUIRED: {{ .Values.auth.required | quote }}
+  CORS_ORIGINS: "http://localhost:3000"

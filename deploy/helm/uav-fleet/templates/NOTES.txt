@@ -1,0 +1,11 @@
+UAV Fleet Flight-Debrief installed.
+
+1. Port-forward the frontend:
+   kubectl port-forward service/{{ include "uav-fleet.fullname" . }}-frontend 3000:3000
+
+2. Open http://localhost:3000
+
+3. Authentication is {{ if .Values.auth.required }}enabled{{ else }}disabled (AUTH_REQUIRED=false){{ end }}.
+   Configure API_KEYS in the auth secret before production use.
+
+4. Data persists in PVC {{ include "uav-fleet.fullname" . }}-data ({{ .Values.persistence.size }}).

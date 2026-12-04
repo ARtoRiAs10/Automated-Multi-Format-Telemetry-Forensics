@@ -1,0 +1,74 @@
+[
+  {
+    "seed": 7,
+    "csv": "samples/sample_flight.csv",
+    "health_score": 0.0,
+    "anomaly_count": 10,
+    "severity_counts": {
+      "low": 0,
+      "medium": 0,
+      "high": 1,
+      "critical": 9
+    },
+    "anomalies_by_type": {
+      "gps_spoof_or_drop": 1,
+      "imu_vibration_clipping": 1,
+      "battery_sag_under_load": 1,
+      "battery_cell_delta": 1,
+      "ekf_innovation_divergence": 1,
+      "ekf_axis_innovation_x": 1,
+      "ekf_axis_innovation_y": 1,
+      "ekf_axis_innovation_z": 1,
+      "compass_interference": 1,
+      "rc_link_loss": 1
+    }
+  },
+  {
+    "seed": 11,
+    "csv": "samples/fleet/seed-11.csv",
+    "health_score": 0.0,
+    "anomaly_count": 10,
+    "severity_counts": {
+      "low": 0,
+      "medium": 0,
+      "high": 1,
+      "critical": 9
+    },
+    "anomalies_by_type": {
+      "gps_spoof_or_drop": 1,
+      "imu_vibration_clipping": 1,
+      "battery_sag_under_load": 1,
+      "battery_cell_delta": 1,
+      "ekf_innovation_divergence": 1,
+      "ekf_axis_innovation_x": 1,
+      "ekf_axis_innovation_y": 1,
+      "ekf_axis_innovation_z": 1,
+      "compass_interference": 1,
+      "rc_link_loss": 1
+    }
+  },
+  {
+    "seed": 19,
+    "csv": "samples/fleet/seed-19.csv",
+    "health_score": 0.0,
+    "anomaly_count": 10,
+    "severity_counts": {
+      "low": 0,
+      "medium": 0,
+      "high": 1,
+      "critical": 9
+    },
+    "anomalies_by_type": {
+      "gps_spoof_or_drop": 1,
+      "imu_vibration_clipping": 1,
+      "battery_sag_under_load": 1,
+      "battery_cell_delta": 1,
+      "ekf_innovation_divergence": 1,
+      "ekf_axis_innovation_x": 1,
+      "ekf_axis_innovation_y": 1,
+      "ekf_axis_innovation_z": 1,
+      "compass_interference": 1,
+      "rc_link_loss": 1
+    }
+  }
+]

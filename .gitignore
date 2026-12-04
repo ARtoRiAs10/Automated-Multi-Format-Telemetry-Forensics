@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.data/
+*.pdf
+
+# Node / Next
+node_modules/
+.next/
+out/
+next-env.d.ts
+npm-debug.log*
+
+# Local logs / build artifacts
+logs/
+*.ulg
+*.bin
+*.dat
+*.tlog
+uav-fleet-images.tar
+
+# OS
+.DS_Store
+# TypeScript incremental build
+frontend/tsconfig.tsbuildinfo

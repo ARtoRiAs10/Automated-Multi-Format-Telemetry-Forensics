@@ -1,0 +1,42 @@
+global:
+  imagePullSecrets: []
+backend:
+  image:
+    repository: uav-fleet-backend
+    tag: "1.0.0"
+  replicas: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+frontend:
+  image:
+    repository: uav-fleet-frontend
+    tag: "1.0.0"
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+persistence:
+  size: 10Gi
+  storageClass: ""
+auth:
+  apiKeys: {}
+  required: false
+ingress:
+  enabled: true
+  className: nginx
+  host: uav.local
+  tls: []
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70

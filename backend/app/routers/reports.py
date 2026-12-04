@@ -1,8 +1,11 @@
 """PDF report, JSON bundle and maintenance sign-off endpoints."""
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Body, Depends, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.auth import require_roles
 from app.config import settings
@@ -25,14 +28,20 @@ def _build(log_id: str) -> tuple[str, dict]:
 
 
 @router.get("/{log_id}/report.pdf")
-def report_get(log_id: str, actor: dict = Depends(require_roles("viewer"))):
-    path, analysis = _build(log_id)
+async def report_get(log_id: str, actor: dict = Depends(require_roles("viewer"))):
+    try:
+        path, analysis = await asyncio.wait_for(
+            run_in_threadpool(_build, log_id),
+            timeout=settings()["report_timeout_s"],
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="report generation timed out")
     return FileResponse(path, media_type="application/pdf", filename=f"incident-{analysis['filename']}.pdf")
 
 
 @router.post("/{log_id}/report.pdf")
-def report_post(log_id: str, actor: dict = Depends(require_roles("analyst"))):
-    return report_get(log_id, actor)
+async def report_post(log_id: str, actor: dict = Depends(require_roles("analyst"))):
+    return await report_get(log_id, actor)
 
 
 @router.post("/{log_id}/signoff")

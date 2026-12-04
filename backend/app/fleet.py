@@ -23,7 +23,7 @@ RECOMMENDATION_KEYWORDS = {
 def analyze_batch(logs: list) -> dict:
     results = []
     for log in logs:
-        analysis = analyze_log(log)
+        analysis = analyze_log(log, store.get_airframe_profile(log.vehicle))
         store.add(log, analysis)
         results.append(analysis)
     return summarize(results)

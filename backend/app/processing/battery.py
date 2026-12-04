@@ -30,7 +30,8 @@ def _moving_average(values: np.ndarray, win: int) -> np.ndarray:
     return (cumulative[win - 1 :] - np.concatenate(([0.0], cumulative[:-win]))) / win
 
 
-def detect(log: FlightLog) -> list[Anomaly]:
+def detect(log: FlightLog, profile: dict | None = None) -> list[Anomaly]:
+    profile = profile or {}
     t = log.series("t")
     voltage = log.series("battery_voltage")
     current = log.series("battery_current")
@@ -50,9 +51,10 @@ def detect(log: FlightLog) -> list[Anomaly]:
     sag = baseline - vol_ma
     sag_pct = sag / max(abs(baseline), 1e-6)
     high_current = cur_ma > high_cut
-    mask = (sag > 0.6) & high_current
-    if not mask.any() and corr < -0.55 and np.max(sag) > 0.4:
-        mask = sag > 0.4
+    sag_threshold = float(profile.get("battery_sag_v", 0.6))
+    mask = (sag > sag_threshold) & high_current
+    if not mask.any() and corr < -0.55 and np.max(sag) > max(0.4, sag_threshold * 0.67):
+        mask = sag > max(0.4, sag_threshold * 0.67)
     anomalies: list[Anomaly] = []
     for i, (start, end) in enumerate(contiguous_regions(mask)):
         if t[end] - t[start] < 0.5:

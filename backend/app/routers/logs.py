@@ -19,6 +19,8 @@ router = APIRouter(prefix="/api/logs", tags=["logs"])
 async def ingest(
     file: UploadFile = File(...),
     fallback_synthetic: bool = Query(False, description="Use the offline fault generator if decoding fails"),
+    streaming: bool = Query(False, description="Use bounded-memory chunked ingestion"),
+    max_samples: int = Query(200_000, ge=10, le=200_000),
     actor: dict = Depends(require_roles("analyst")),
 ):
     limit = settings()["max_upload_mb"] * 1024 * 1024
@@ -28,13 +30,18 @@ async def ingest(
     if not payload:
         raise HTTPException(status_code=400, detail="empty upload")
     try:
-        log = ingest_bytes(file.filename or "upload.bin", payload)
-        analysis = analyze_log(log)
+        log = ingest_bytes(
+            file.filename or "upload.bin",
+            payload,
+            streaming=streaming,
+            max_samples=max_samples if streaming else None,
+        )
+        analysis = analyze_log(log, store.get_airframe_profile(log.vehicle))
     except Exception as exc:
         if not fallback_synthetic:
             raise HTTPException(status_code=422, detail=f"unable to decode log: {exc}")
         log = synthetic_fallback()
-        analysis = analyze_log(log)
+        analysis = analyze_log(log, store.get_airframe_profile(log.vehicle))
         analysis["metadata"]["fallback_reason"] = str(exc)
     store.add(log, analysis)
     store.audit(actor, "log.ingest", log.log_id, {"filename": log.filename, "source": log.source})
@@ -51,7 +58,7 @@ def ingest_synthetic(
     actor: dict = Depends(require_roles("analyst")),
 ):
     log = synthetic_fallback(seed=seed)
-    analysis = analyze_log(log)
+    analysis = analyze_log(log, store.get_airframe_profile(log.vehicle))
     store.add(log, analysis)
     store.audit(actor, "log.synthetic", log.log_id, {"seed": seed})
     return IngestResponse(

@@ -7,11 +7,12 @@ platform air-gapped while surviving restarts.
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,17 @@ class LogStore:
                         note TEXT NOT NULL,
                         signed_at TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS airframe_profiles (
+                        vehicle TEXT PRIMARY KEY,
+                        sample_count INTEGER NOT NULL,
+                        median_health REAL NOT NULL,
+                        mad_health REAL NOT NULL,
+                        vibration_z_threshold REAL NOT NULL,
+                        battery_sag_v REAL NOT NULL,
+                        gps_hdop_z REAL NOT NULL,
+                        gps_speed_mps REAL NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
                     CREATE INDEX IF NOT EXISTS idx_logs_created ON logs(created_at);
                     CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at);
                     """
@@ -103,6 +115,9 @@ class LogStore:
 
     def _channels_path(self, log_id: str) -> Path:
         return self.log_dir / f"{log_id}.npz"
+
+    def _report_path(self, log_id: str) -> Path:
+        return Path(settings()["report_dir"]) / f"incident-{log_id}.pdf"
 
     def add(self, log: FlightLog, analysis: dict) -> None:
         path = self._channels_path(log.log_id)
@@ -146,6 +161,7 @@ class LogStore:
         for row in rows:
             connection.execute("DELETE FROM logs WHERE log_id = ?", (row["log_id"],))
             Path(row["channels_path"]).unlink(missing_ok=True)
+            self._report_path(row["log_id"]).unlink(missing_ok=True)
         connection.commit()
 
     def _load_log(self, row: sqlite3.Row, analysis: dict) -> FlightLog | None:
@@ -218,6 +234,7 @@ class LogStore:
                 connection.execute("DELETE FROM logs WHERE log_id = ?", (log_id,))
         if row is not None:
             Path(row["channels_path"]).unlink(missing_ok=True)
+            self._report_path(log_id).unlink(missing_ok=True)
         return row is not None
 
     def clear(self) -> None:
@@ -225,6 +242,9 @@ class LogStore:
             with connection:
                 connection.execute("DELETE FROM logs")
         for path in self.log_dir.glob("*.npz"):
+            path.unlink(missing_ok=True)
+        report_dir = Path(settings()["report_dir"])
+        for path in report_dir.glob("incident-*.pdf"):
             path.unlink(missing_ok=True)
 
     def audit(self, actor: dict, action: str, target: str, detail: dict | None = None) -> None:
@@ -255,6 +275,131 @@ class LogStore:
         with self._lock, closing(self.connect()) as connection:
             row = connection.execute("SELECT * FROM signoffs WHERE log_id = ?", (log_id,)).fetchone()
         return dict(row) if row is not None else None
+
+    def get_airframe_profile(self, vehicle: str) -> dict | None:
+        with self._lock, closing(self.connect()) as connection:
+            row = connection.execute(
+                "SELECT * FROM airframe_profiles WHERE vehicle = ?", (vehicle,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_airframe_profile(self, profile: dict) -> dict:
+        record = {
+            "vehicle": str(profile["vehicle"]),
+            "sample_count": int(profile.get("sample_count", 0)),
+            "median_health": float(profile.get("median_health", 100.0)),
+            "mad_health": float(profile.get("mad_health", 0.0)),
+            "vibration_z_threshold": float(profile.get("vibration_z_threshold", 4.0)),
+            "battery_sag_v": float(profile.get("battery_sag_v", 0.6)),
+            "gps_hdop_z": float(profile.get("gps_hdop_z", 4.0)),
+            "gps_speed_mps": float(profile.get("gps_speed_mps", 30.0)),
+            "updated_at": _now(),
+        }
+        with self._lock, closing(self.connect()) as connection:
+            with connection:
+                connection.execute(
+                    "INSERT OR REPLACE INTO airframe_profiles(vehicle, sample_count, median_health, mad_health, vibration_z_threshold, battery_sag_v, gps_hdop_z, gps_speed_mps, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        record["vehicle"],
+                        record["sample_count"],
+                        record["median_health"],
+                        record["mad_health"],
+                        record["vibration_z_threshold"],
+                        record["battery_sag_v"],
+                        record["gps_hdop_z"],
+                        record["gps_speed_mps"],
+                        record["updated_at"],
+                    ),
+                )
+        return record
+
+    def list_airframe_profiles(self) -> list[dict]:
+        with self._lock, closing(self.connect()) as connection:
+            rows = connection.execute(
+                "SELECT * FROM airframe_profiles ORDER BY vehicle"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def recompute_airframe_profiles(self) -> list[dict]:
+        grouped: dict[str, list[dict]] = {}
+        for analysis in self.analyses():
+            grouped.setdefault(analysis.get("vehicle", "UNKNOWN"), []).append(analysis)
+        profiles: list[dict] = []
+        for vehicle, items in sorted(grouped.items()):
+            health = np.asarray([item["health_score"] for item in items], dtype=float)
+            healthy = health[health >= 70.0]
+            baseline = healthy if healthy.size else health
+            median_health = float(np.median(baseline))
+            mad_health = float(np.median(np.abs(baseline - median_health)))
+            profiles.append(
+                self.save_airframe_profile(
+                    {
+                        "vehicle": vehicle,
+                        "sample_count": int(baseline.size),
+                        "median_health": median_health,
+                        "mad_health": mad_health,
+                        "vibration_z_threshold": float(np.clip(4.0 + (80.0 - median_health) / 100.0, 3.5, 5.5)),
+                        "battery_sag_v": 0.6,
+                        "gps_hdop_z": 4.0,
+                        "gps_speed_mps": 30.0,
+                    }
+                )
+            )
+        return profiles
+
+    def cleanup_reports(self) -> dict:
+        """Delete expired, excess and orphaned report PDFs."""
+        report_dir = Path(settings()["report_dir"])
+        report_dir.mkdir(parents=True, exist_ok=True)
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=max(0, settings()["report_retention_days"]))
+        removed = 0
+        reports = sorted(report_dir.glob("incident-*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in reports:
+            try:
+                mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                continue
+            if mtime < cutoff:
+                path.unlink(missing_ok=True)
+                removed += 1
+        reports = sorted(report_dir.glob("incident-*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in reports[max(1, settings()["max_reports"]) :]:
+            path.unlink(missing_ok=True)
+            removed += 1
+        with self._lock, closing(self.connect()) as connection:
+            known = {row["log_id"] for row in connection.execute("SELECT log_id FROM logs").fetchall()}
+        for path in report_dir.glob("incident-*.pdf"):
+            log_id = path.name.removeprefix("incident-").removesuffix(".pdf")
+            if log_id not in known:
+                path.unlink(missing_ok=True)
+                removed += 1
+        return {"removed": removed, "remaining": len(list(report_dir.glob("incident-*.pdf")))}
+
+    def cleanup_jobs(self) -> dict:
+        """Delete job records older than the configured retention window."""
+        cutoff = (
+            datetime.now(timezone.utc) - timedelta(days=max(0, settings()["job_retention_days"]))
+        ).isoformat()
+        with self._lock, closing(self.connect()) as connection:
+            with connection:
+                cursor = connection.execute("DELETE FROM jobs WHERE created_at < ?", (cutoff,))
+                removed = cursor.rowcount
+        return {"removed": removed}
+
+    def cleanup(self) -> dict:
+        return {"reports": self.cleanup_reports(), "jobs": self.cleanup_jobs()}
+
+    def disk_usage(self) -> dict:
+        usage = shutil.disk_usage(self.data_dir)
+        data_bytes = sum(path.stat().st_size for path in self.data_dir.rglob("*") if path.is_file())
+        return {
+            "data_dir": str(self.data_dir),
+            "total_bytes": usage.total,
+            "used_bytes": usage.used,
+            "free_bytes": usage.free,
+            "data_dir_bytes": data_bytes,
+        }
 
     def create_job(self, kind: str, actor: dict, total: float = 0) -> str:
         job_id = uuid.uuid4().hex

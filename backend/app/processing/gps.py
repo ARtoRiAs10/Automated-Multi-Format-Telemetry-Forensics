@@ -8,7 +8,8 @@ from app.processing.common import Anomaly, downsample, severity_from_score
 from app.util import contiguous_regions, haversine_m, percentile, robust_z
 
 
-def detect(log: FlightLog) -> list[Anomaly]:
+def detect(log: FlightLog, profile: dict | None = None) -> list[Anomaly]:
+    profile = profile or {}
     t = log.series("t")
     if t is None or t.size < 10:
         return []
@@ -21,7 +22,7 @@ def detect(log: FlightLog) -> list[Anomaly]:
     dt[dt <= 0] = 1e-3
     ground_speed = haversine_m(lat[:-1], lon[:-1], lat[1:], lon[1:]) / dt
     reported = log.series("gspeed")
-    limit = 30.0
+    limit = float(profile.get("gps_speed_mps", 0.0)) or 30.0
     if reported is not None:
         finite_reported = reported[np.isfinite(reported)]
         if finite_reported.size:
@@ -38,7 +39,7 @@ def detect(log: FlightLog) -> list[Anomaly]:
     hdop_z = np.zeros(t.size)
     if hdop is not None:
         hdop_z = robust_z(hdop)
-        hdop_bad = (hdop_z > 4.0) | (hdop > 4.0)
+        hdop_bad = (hdop_z > float(profile.get("gps_hdop_z", 4.0))) | (hdop > 4.0)
     fix_bad = np.zeros(t.size, dtype=bool)
     fix = log.series("fix_type")
     if fix is not None:

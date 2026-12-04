@@ -62,6 +62,7 @@ def build_log(
     metadata: dict | None = None,
     start_time_utc: str | None = None,
     log_id: str | None = None,
+    max_samples: int = 200_000,
 ) -> FlightLog:
     if not raw:
         raise ValueError("no telemetry channels decoded")
@@ -72,7 +73,8 @@ def build_log(
     t0 = min(starts)
     raw = {name: (np.asarray(ts, dtype=float) - t0, values) for name, (ts, values) in raw.items()}
     end = max(ends) - t0
-    t, channels = align_channels(raw, end, rate_hz)
+    t, channels = align_channels(raw, end, rate_hz, max_samples=max_samples)
+    _derive_channels(channels)
     return FlightLog(
         log_id=log_id or new_log_id(filename),
         filename=filename,
@@ -84,3 +86,34 @@ def build_log(
         channels=channels,
         metadata=metadata or {},
     )
+
+
+def _derive_channels(channels: dict[str, np.ndarray]) -> None:
+    """Add derived magnitude/actuator channels used by detectors."""
+    t = channels.get("t")
+    if t is None:
+        return
+
+    def series(name: str):
+        value = channels.get(name)
+        return None if value is None else np.asarray(value, dtype=float)
+
+    mag = [series(f"mag_{axis}") for axis in ("x", "y", "z")]
+    if all(value is not None and value.size == t.size for value in mag):
+        channels["mag_field"] = np.sqrt(sum(value**2 for value in mag))
+    accel = [series(f"accel_{axis}") for axis in ("x", "y", "z")]
+    if all(value is not None and value.size == t.size for value in accel):
+        channels["accel_magnitude"] = np.sqrt(sum(value**2 for value in accel))
+    gyro = [series(f"gyro_{axis}") for axis in ("x", "y", "z")]
+    if all(value is not None and value.size == t.size for value in gyro):
+        channels["gyro_magnitude"] = np.sqrt(sum(value**2 for value in gyro))
+
+    actuators = [series(f"actuator_{index}") for index in range(1, 33)]
+    actuators = [value for value in actuators if value is not None and value.size == t.size]
+    if actuators:
+        stacked = np.vstack(actuators)
+        channels["actuator_max"] = np.max(stacked, axis=0)
+        channels["actuator_min"] = np.min(stacked, axis=0)
+
+    if channels.get("rc_los") is None and channels.get("rc_rssi") is not None:
+        channels["rc_los"] = np.clip(channels["rc_rssi"], 0.0, 100.0)

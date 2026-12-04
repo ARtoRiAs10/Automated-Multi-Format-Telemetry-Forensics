@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.models import FlightLog
-from app.processing import battery, ekf, extra, gps, vibration
+from app.processing import actuator, battery, ekf, extra, gps, vibration
 from app.processing.common import SEVERITY_ORDER, SEVERITY_PENALTY, Anomaly
 
 DETECTORS = {
@@ -16,14 +16,16 @@ DETECTORS = {
     "ekf_axis_innovation": extra.ekf_axis_detect,
     "rc_link_loss": extra.rc_detect,
     "battery_cell_delta": extra.battery_cell_detect,
+    "actuator_saturation": actuator.detect,
 }
 
 
-def analyze_log(log: FlightLog) -> dict:
+def analyze_log(log: FlightLog, profile: dict | None = None) -> dict:
+    profile = profile or {}
     anomalies: list[Anomaly] = []
     for detector in DETECTORS.values():
         try:
-            anomalies.extend(detector(log))
+            anomalies.extend(detector(log, profile))
         except Exception as exc:  # a bad channel must never take down the pipeline
             anomalies.append(
                 Anomaly(

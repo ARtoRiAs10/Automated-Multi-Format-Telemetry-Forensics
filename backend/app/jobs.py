@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
-import tempfile
+import shutil
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -28,9 +29,9 @@ class JobManager:
         self.executor.submit(self._run_scan, job_id, directory, limit)
         return job_id
 
-    def submit_batch(self, paths: list[Path], actor: dict) -> str:
+    def submit_batch(self, paths: list[Path], actor: dict, root: Path) -> str:
         job_id = store.create_job("batch", actor, total=len(paths))
-        self.executor.submit(self._run_batch, job_id, paths)
+        self.executor.submit(self._run_batch, job_id, paths, root)
         return job_id
 
     def _run_scan(self, job_id: str, directory: str, limit: int) -> None:
@@ -48,7 +49,7 @@ class JobManager:
             store.update_job(job_id, status="error", error=str(exc))
             store.audit({"name": "job", "role": "system"}, "job.error", job_id, {"error": str(exc)})
 
-    def _run_batch(self, job_id: str, paths: list[Path]) -> None:
+    def _run_batch(self, job_id: str, paths: list[Path], root: Path) -> None:
         store.update_job(job_id, status="running", progress=0)
         logs = []
         try:
@@ -64,6 +65,26 @@ class JobManager:
         finally:
             for path in paths:
                 path.unlink(missing_ok=True)
+            shutil.rmtree(root, ignore_errors=True)
+
+    def cleanup_temp_dirs(self) -> dict:
+        """Remove abandoned batch upload directories older than retention."""
+        root = Path(settings()["data_dir"]) / "jobs"
+        if not root.is_dir():
+            return {"removed": 0}
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max(0, settings()["job_retention_days"]))
+        removed = 0
+        for path in root.iterdir():
+            if not path.is_dir():
+                continue
+            try:
+                mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+            except OSError:
+                continue
+            if mtime < cutoff:
+                shutil.rmtree(path, ignore_errors=True)
+                removed += 1
+        return {"removed": removed}
 
 
 manager = JobManager()
@@ -89,15 +110,19 @@ async def create_batch(
     root = Path(settings()["data_dir"]) / "jobs" / uuid.uuid4().hex
     root.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
-    for upload in files:
-        payload = await upload.read(limit + 1)
-        if len(payload) > limit:
-            raise HTTPException(status_code=413, detail=f"upload exceeds {settings()['max_upload_mb']} MB")
-        suffix = Path(upload.filename or "batch.bin").suffix.lower()
-        path = root / f"{len(paths)}{suffix}"
-        path.write_bytes(payload)
-        paths.append(path)
-    job_id = manager.submit_batch(paths, actor)
+    try:
+        for upload in files:
+            payload = await upload.read(limit + 1)
+            if len(payload) > limit:
+                raise HTTPException(status_code=413, detail=f"upload exceeds {settings()['max_upload_mb']} MB")
+            suffix = Path(upload.filename or "batch.bin").suffix.lower()
+            path = root / f"{len(paths)}{suffix}"
+            path.write_bytes(payload)
+            paths.append(path)
+    except Exception:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    job_id = manager.submit_batch(paths, actor, root)
     store.audit(actor, "job.create", job_id, {"kind": "batch", "files": len(paths)})
     return {"job_id": job_id, "status": "queued"}
 

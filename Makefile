@@ -26,11 +26,17 @@ run-backend: ## Run the FastAPI backend on :8000
 run-frontend: ## Run the Next.js frontend on :3000
 	cd frontend && BACKEND_URL=http://localhost:8000 npm run dev
 
-frontend-test: ## Typecheck and build frontend
-	cd frontend && npm run typecheck && npm run build
+frontend-test: ## Lint, typecheck and build frontend
+	cd frontend && npm run lint && npm run typecheck && npm run build
 
 security: ## Dependency and image security scan
 	./scripts/security_scan.sh
+
+benchmark: ## Run the synthetic 20-log benchmark
+	cd backend && python -m scripts.benchmark --logs 20 --repeats 3 --rss
+
+real-log-benchmark: ## Run the real-log benchmark over ./logs
+	cd backend && python -m scripts.real_log_benchmark --logs-dir ../logs --repeats 3 --output real-log-benchmark.json
 
 backup: ## Back up the uav-data Docker volume
 	./scripts/backup.sh

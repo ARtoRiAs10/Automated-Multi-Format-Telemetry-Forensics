@@ -9,9 +9,13 @@ from __future__ import annotations
 import argparse
 import cProfile
 import io
+import json
 import pstats
+import resource
 import statistics
+import sys
 import time
+from pathlib import Path
 
 from app.ingestion.synthetic import generate_synthetic_log
 from app.processing.engine import analyze_log
@@ -28,12 +32,19 @@ def run_once(logs: list) -> float:
     return time.perf_counter() - started
 
 
+def _peak_rss_mb() -> float:
+    usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return float(usage / 1024.0) if sys.platform != "darwin" else float(usage / (1024.0 * 1024.0))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--logs", type=int, default=20)
     parser.add_argument("--duration", type=float, default=60.0)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--json", type=Path, help="write a machine-readable benchmark report")
+    parser.add_argument("--rss", action="store_true", help="include peak RSS in the report")
     args = parser.parse_args()
 
     logs = build_logs(args.logs, args.duration)
@@ -61,6 +72,22 @@ def main() -> int:
         f"min {min(times):.3f}s | max {max(times):.3f}s | "
         f"mean {statistics.mean(times):.3f}s"
     )
+    if args.json:
+        report = {
+            "logs": args.logs,
+            "duration_s": args.duration,
+            "repeats": args.repeats,
+            "runs_s": [round(value, 4) for value in times],
+            "median_s": round(statistics.median(times), 4),
+            "min_s": round(min(times), 4),
+            "max_s": round(max(times), 4),
+            "throughput_logs_per_s": round(args.logs / max(statistics.median(times), 1e-9), 1),
+            "detectors": 11,
+        }
+        if args.rss:
+            report["peak_rss_mb"] = round(_peak_rss_mb(), 1)
+        args.json.write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"wrote {args.json}")
     return 0
 
 

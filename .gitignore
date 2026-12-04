@@ -25,3 +25,7 @@ uav-fleet-images.tar
 .DS_Store
 # TypeScript incremental build
 frontend/tsconfig.tsbuildinfo
+
+# Playwright
+frontend/playwright-report/
+frontend/test-results/

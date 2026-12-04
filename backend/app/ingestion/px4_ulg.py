@@ -29,7 +29,7 @@ def _first(data: dict, *names):
     return None
 
 
-def parse_px4(path: Path) -> "object":
+def parse_px4(path: Path, max_samples: int = 200_000) -> "object":
     from pyulog import ULog
 
     ulog = ULog(str(path))
@@ -118,6 +118,60 @@ def parse_px4(path: Path) -> "object":
                 put("ekf_innovation_norm", ts, np.sqrt(sum(r[:n] ** 2 for r in ratios)))
             if "ekf_innovation" not in raw and gps_vel is not None:
                 put("ekf_innovation", ts, np.linalg.norm(gps_vel, axis=1))
+        elif name == "sensor_mag":
+            put("mag_x", ts, _first(data, "mag_x", "mag0"))
+            put("mag_y", ts, _first(data, "mag_y", "mag1"))
+            put("mag_z", ts, _first(data, "mag_z", "mag2"))
+        elif name == "sensor_baro":
+            put("baro_alt", ts, _first(data, "alt", "baro_alt"))
+            put("baro_pressure", ts, _first(data, "pressure", "baro_pressure"))
+            put("baro_temp", ts, _first(data, "temp", "baro_temp"))
+        elif name == "vehicle_air_data":
+            put("baro_alt", ts, _first(data, "baro_alt", "alt"))
+            put("baro_pressure", ts, _first(data, "pressure", "baro_pressure"))
+            put("baro_temp", ts, _first(data, "temp", "baro_temp"))
+            put("diff_pressure", ts, _first(data, "diff_pressure"))
+            put("airspeed", ts, _first(data, "airspeed", "true_airspeed"))
+        elif name == "airspeed_validated":
+            put("airspeed", ts, _first(data, "airspeed", "calibrated_airspeed", "true_airspeed"))
+            put("airspeed_innovation", ts, _first(data, "innovation", "airspeed_innovation"))
+            put("airspeed_test_ratio", ts, _first(data, "test_ratio", "airspeed_test_ratio"))
+            put("airspeed_valid", ts, _first(data, "valid", "airspeed_valid"))
+        elif name == "input_rc":
+            put("rc_rssi", ts, _first(data, "rssi", "rx_rssi", "signal_strength"))
+            lost = _first(data, "is_rc_lost", "is_rc_failsafe")
+            if lost is not None:
+                put("rc_los", ts, np.where(lost > 0.5, 0.0, 100.0))
+        elif name == "magnetometer_bias_estimate":
+            put("mag_bias_x", ts, _first(data, "x", "mag_bias_x"))
+            put("mag_bias_y", ts, _first(data, "y", "mag_bias_y"))
+            put("mag_bias_z", ts, _first(data, "z", "mag_bias_z"))
+        elif name == "estimator_status_flags":
+            for flag in (
+                "cs_gps",
+                "cs_mag",
+                "cs_baro",
+                "cs_airspeed",
+                "cs_vert_vel",
+                "cs_vert_pos",
+                "cs_horiz_vel",
+                "cs_horiz_pos",
+                "cs_attitude",
+                "cs_agl",
+                "cs_optical_flow",
+            ):
+                put(f"ekf_flag_{flag}", ts, _first(data, flag))
+        elif name in ("actuator_outputs", "actuator_motors"):
+            prefix = "output" if name == "actuator_outputs" else "control"
+            values = _prefix(data, prefix)
+            if values is not None:
+                for index in range(min(values.shape[1], 32)):
+                    put(f"actuator_{index + 1}", ts, values[:, index])
+        elif name in ("vehicle_torque_setpoint", "vehicle_thrust_setpoint"):
+            put("torque_x", ts, _first(data, "xyz[0]", "x", "torque_x"))
+            put("torque_y", ts, _first(data, "xyz[1]", "y", "torque_y"))
+            put("torque_z", ts, _first(data, "xyz[2]", "z", "torque_z"))
+            put("thrust", ts, _first(data, "thrust", "thrust_setpoint"))
         elif name in ("vehicle_status", "vehicle_command_ack"):
             metadata["messages"].append(name)
 
@@ -132,4 +186,5 @@ def parse_px4(path: Path) -> "object":
         rate_hz=50.0,
         metadata=metadata,
         start_time_utc=file_start_time(path),
+        max_samples=max_samples,
     )

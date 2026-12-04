@@ -8,7 +8,8 @@ from app.processing.common import Anomaly, downsample, severity_from_score
 from app.util import contiguous_regions, percentile, robust_z
 
 
-def detect(log: FlightLog) -> list[Anomaly]:
+def detect(log: FlightLog, profile: dict | None = None) -> list[Anomaly]:
+    profile = profile or {}
     t = log.series("t")
     innovation = log.series("ekf_innovation")
     if innovation is None:
@@ -16,7 +17,7 @@ def detect(log: FlightLog) -> list[Anomaly]:
     if t is None or innovation is None or innovation.size < 10:
         return []
     z = robust_z(innovation)
-    mask = z > 4.0
+    mask = z > float(profile.get("ekf_z_threshold", 4.0))
     anomalies: list[Anomaly] = []
     for i, (start, end) in enumerate(contiguous_regions(mask)):
         duration = float(t[min(end, t.size - 1)] - t[start])

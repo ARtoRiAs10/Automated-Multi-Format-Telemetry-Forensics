@@ -42,18 +42,23 @@ def sniff_format(filename: str, payload: bytes) -> str:
     raise ValueError(f"unsupported log format: {suffix}")
 
 
-def ingest_path(path: Path, log_id: str | None = None) -> "object":
+def ingest_path(
+    path: Path,
+    log_id: str | None = None,
+    streaming: bool = False,
+    max_samples: int | None = None,
+) -> "object":
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED_EXTENSIONS:
         raise ValueError(f"unsupported log format: {suffix or '(none)'}")
     with path.open("rb") as handle:
         sniff_format(path.name, handle.read(4))
     if suffix == ".ulg":
-        log = parse_px4(path)
+        log = parse_px4(path, max_samples=max_samples or 200_000)
     elif suffix == ".csv":
-        log = parse_csv(path)
+        log = parse_csv(path, max_samples=max_samples if streaming else None)
     elif suffix in (".bin", ".dat", ".log", ".tlog"):
-        log = parse_ardupilot(path)
+        log = parse_ardupilot(path, max_samples=max_samples or 200_000)
     else:
         raise ValueError(f"unsupported log format: {suffix}")
     if log_id:
@@ -61,14 +66,20 @@ def ingest_path(path: Path, log_id: str | None = None) -> "object":
     return log
 
 
-def ingest_bytes(filename: str, payload: bytes, log_id: str | None = None) -> "object":
+def ingest_bytes(
+    filename: str,
+    payload: bytes,
+    log_id: str | None = None,
+    streaming: bool = False,
+    max_samples: int | None = None,
+) -> "object":
     sniff_format(filename, payload)
     suffix = Path(filename).suffix.lower()
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(payload)
         tmp_path = Path(tmp.name)
     try:
-        return ingest_path(tmp_path, log_id=log_id)
+        return ingest_path(tmp_path, log_id=log_id, streaming=streaming, max_samples=max_samples)
     finally:
         tmp_path.unlink(missing_ok=True)
 

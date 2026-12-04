@@ -50,7 +50,8 @@ def _frame_band_ratio(frames: np.ndarray, fs: float, lo: float, hi: float) -> np
     return np.sum(power[:, band], axis=1) / total
 
 
-def detect(log: FlightLog) -> list[Anomaly]:
+def detect(log: FlightLog, profile: dict | None = None) -> list[Anomaly]:
+    profile = profile or {}
     t = log.series("t")
     if t is None or t.size < 32:
         return []
@@ -85,7 +86,7 @@ def detect(log: FlightLog) -> list[Anomaly]:
             clip_mask |= np.abs(a) >= rail * 0.985
     clip_regions = [r for r in contiguous_regions(clip_mask) if r[1] - r[0] + 1 >= 3]
 
-    score_mask = local_score > 4.0
+    score_mask = local_score > float(profile.get("vibration_z_threshold", 4.0))
     regions = [(int(s) * win, min((int(e) + 1) * win - 1, t.size - 1)) for s, e in contiguous_regions(score_mask)]
     for s, e in clip_regions:
         if not any(s <= re and e >= rs for rs, re in regions):
@@ -101,7 +102,7 @@ def detect(log: FlightLog) -> list[Anomaly]:
         if duration < 0.2 and not clip_regions:
             continue
         peak = int(start + int(np.argmax(local_score_full[start : end + 1])))
-        score = float(max(local_score_full[peak], 4.0))
+        score = float(max(local_score_full[peak], float(profile.get("vibration_z_threshold", 4.0))))
         clip_fraction = float(np.mean(clip_mask[start : end + 1]))
         et, ev = downsample(t[start : end + 1], accel[start : end + 1])
         anomalies.append(

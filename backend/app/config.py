@@ -21,4 +21,8 @@ def settings() -> dict:
         "auth_required": os.getenv("AUTH_REQUIRED", "false").lower() == "true",
         "max_batch": int(os.getenv("MAX_BATCH", "100")),
         "rate_limit": int(os.getenv("RATE_LIMIT", "120")),
+        "report_retention_days": int(os.getenv("REPORT_RETENTION_DAYS", "30")),
+        "job_retention_days": int(os.getenv("JOB_RETENTION_DAYS", "7")),
+        "max_reports": int(os.getenv("MAX_REPORTS", "1000")),
+        "report_timeout_s": float(os.getenv("REPORT_TIMEOUT_S", "30")),
     }

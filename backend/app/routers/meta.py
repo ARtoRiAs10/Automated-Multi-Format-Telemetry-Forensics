@@ -1,12 +1,13 @@
 """Platform metadata and health endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
-from app.auth import auth_enabled
+from app.auth import auth_enabled, require_roles
 from app.config import settings
 from app.metrics import metrics
 from app.processing.engine import DETECTORS
+from app.store import store
 
 router = APIRouter(tags=["meta"])
 
@@ -17,8 +18,13 @@ def health():
 
 
 @router.get("/metrics")
-def prometheus_metrics():
+def prometheus_metrics(actor: dict = Depends(require_roles("viewer"))):
     return Response(content=metrics.render(), media_type="text/plain; version=0.0.4")
+
+
+@router.get("/api/disk")
+def disk_usage(actor: dict = Depends(require_roles("viewer"))):
+    return store.disk_usage()
 
 
 @router.get("/api/capabilities")

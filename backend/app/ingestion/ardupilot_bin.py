@@ -21,13 +21,13 @@ def _num(msg, *names):
     return None
 
 
-def parse_ardupilot(path: Path) -> "object":
+def parse_ardupilot(path: Path, max_samples: int = 200_000) -> "object":
     from pymavlink import mavutil
 
     mlog = mavutil.mavlink_connection(str(path), robust_parsing=True)
     rows: dict[str, list[dict]] = defaultdict(list)
     message_counts: dict[str, int] = defaultdict(int)
-    wanted = {"ATT", "GPS", "GPS2", "IMU", "BAT"}
+    wanted = {"ATT", "GPS", "GPS2", "IMU", "BAT", "MAG", "BARO", "ARSP", "RCIN", "RCOU"}
     start_time = None
     # pymavlink >= 2.4 removed mavfile.__iter__; drain with recv_match() instead.
     while True:
@@ -83,6 +83,30 @@ def parse_ardupilot(path: Path) -> "object":
     put("battery_current", [(r["_t"], r["Curr"]) for r in bat if "Curr" in r])
     put("battery_remaining", [(r["_t"], r.get("Remain", 100.0)) for r in bat])
 
+    mag = rows.get("MAG", [])
+    put("mag_x", [(r["_t"], r["MagX"]) for r in mag if "MagX" in r])
+    put("mag_y", [(r["_t"], r["MagY"]) for r in mag if "MagY" in r])
+    put("mag_z", [(r["_t"], r["MagZ"]) for r in mag if "MagZ" in r])
+
+    baro = rows.get("BARO", [])
+    put("baro_alt", [(r["_t"], r["Alt"]) for r in baro if "Alt" in r])
+    put("baro_pressure", [(r["_t"], r["Press"]) for r in baro if "Press" in r])
+    put("baro_temp", [(r["_t"], r["Temp"]) for r in baro if "Temp" in r])
+
+    arsp = rows.get("ARSP", [])
+    put("airspeed", [(r["_t"], r["Airspeed"]) for r in arsp if "Airspeed" in r])
+    put("airspeed_health", [(r["_t"], r["Health"]) for r in arsp if "Health" in r])
+    put("airspeed_use", [(r["_t"], r["Use"]) for r in arsp if "Use" in r])
+
+    rcin = rows.get("RCIN", [])
+    put("rc_rssi", [(r["_t"], r["RSSI"]) for r in rcin if "RSSI" in r])
+    put("rc_los", [(r["_t"], 100.0 - r["Loss"]) for r in rcin if "Loss" in r])
+
+    rcout = rows.get("RCOU", [])
+    for index in range(1, 17):
+        field = f"C{index}"
+        put(f"actuator_{index}", [(r["_t"], r[field]) for r in rcout if field in r])
+
     # EKF innovation fields vary by firmware (NKF2/NKF3/XKF2/XKF3/EKF2/EK3).
     innovation_series: list[tuple[float, float]] = []
     norm_series: list[tuple[float, float]] = []
@@ -110,4 +134,5 @@ def parse_ardupilot(path: Path) -> "object":
         rate_hz=50.0,
         metadata={"message_counts": dict(sorted(message_counts.items(), key=lambda kv: -kv[1])[:40])},
         start_time_utc=start_iso,
+        max_samples=max_samples,
     )

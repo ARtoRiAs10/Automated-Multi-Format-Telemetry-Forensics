@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,8 +17,24 @@ from app.logging import configure_logging
 from app.metrics import metrics
 from app.ratelimit import limiter
 from app.routers import fleet, logs, meta, reports
+from app.store import store
 
 configure_logging()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Apply retention policies and remove abandoned job uploads on boot."""
+    store_cleanup = store.cleanup()
+    jobs_cleanup = jobs.manager.cleanup_temp_dirs()
+    logging.getLogger("app").info(
+        "startup cleanup: reports=%s jobs=%s temp_dirs=%s",
+        store_cleanup["reports"],
+        store_cleanup["jobs"],
+        jobs_cleanup,
+    )
+    yield
+
 
 app = FastAPI(
     title=settings()["app_name"],
@@ -26,6 +43,7 @@ app = FastAPI(
     docs_url="/api/docs",
     redoc_url=None,
     openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(

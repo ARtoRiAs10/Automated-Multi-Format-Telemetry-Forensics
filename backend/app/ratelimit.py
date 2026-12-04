@@ -1,4 +1,8 @@
-"""In-memory fixed-window rate limiting for air-gapped deployments."""
+"""In-memory fixed-window rate limiting for air-gapped deployments.
+
+The limiter is process-local, so the backend image runs a single uvicorn worker
+(see Dockerfile). Use a Redis-backed limiter if horizontal scaling is required.
+"""
 from __future__ import annotations
 
 import threading

@@ -137,6 +137,7 @@ All detectors are robust to missing channels and never raise into the request pa
 | `ekf_axis_innovation` | Per-axis EKF innovation robust z-score | axis, z-score, duration |
 | `rc_link_loss` | RC link-quality threshold with contiguous-region grouping | min RC LOS, duration |
 | `battery_cell_delta` | Cell-to-cell voltage delta threshold | max cell delta, duration |
+| `actuator_saturation` | Sustained motor/servo rail pinning with high rate, RC loss or all-channel saturation | saturation fraction, peak rate, min RC, duration |
 
 Each anomaly carries severity (`low`→`critical`), start/end/peak timestamps, human-readable
 detail, metrics, downsampled evidence and recommended maintenance checks. Fleet mode
@@ -190,7 +191,7 @@ Three optimisation iterations (latest run):
 
 Three consecutive 5-run validations: **0.045 s, 0.041 s, 0.043 s** (median 0.041 s).
 
-Result: the 4-detector pipeline reached ~12× faster (≈500 logs/s). With the expanded 10-detector set the current median is ~0.14 s per 20 logs (≈140 logs/s); all 18 tests pass.
+Result: the 4-detector pipeline reached ~12× faster (≈500 logs/s). With the expanded 11-detector set the current median is ~0.079–0.087 s per 20 logs (≈230–255 logs/s); all 33 tests pass.
 
 ## Persistence, auth & operations
 
@@ -199,9 +200,11 @@ Result: the 4-detector pipeline reached ~12× faster (≈500 logs/s). With the e
 * **Background jobs** for fleet scans/batches with progress and result polling at `/api/jobs`.
 * **Audit trail** for ingest, delete, scan, sign-off and job events.
 * **Maintenance sign-off** (`POST /api/logs/{id}/signoff`) included in the PDF and JSON bundle.
-* **Prometheus metrics** at `/metrics`; structured JSON logs; Grafana dashboard in `deploy/grafana/`.
+* **Prometheus metrics** at `/metrics` (RBAC-protected); structured JSON logs; Grafana dashboard in `deploy/grafana/`.
+* **Disk usage** at `/api/disk`; retention cleanup for reports, jobs and temp uploads.
 * **Fleet baselines**: per-vehicle mean health/anomaly baselines, degradation flags and maintenance trend.
-* **Upload hardening**: magic-byte validation, size/batch limits, rate limiting, symlink/path checks.
+* **Airframe profiles**: per-vehicle rolling median/MAD health baselines and editable vibration, battery-sag, GPS HDOP/speed thresholds (`/api/fleet/profiles`).
+* **Upload hardening**: magic-byte validation, size/batch limits, rate limiting, symlink/path checks; optional bounded-memory streaming ingestion (`?streaming=true`).
 
 ## Incident & compliance PDF
 
@@ -222,7 +225,7 @@ Reports are written to `/data/reports` inside the container (named volume `uav-d
 |---|---|---|
 | `GET` | `/api/health` | liveness + air-gap flag |
 | `GET` | `/api/capabilities` | formats, detectors, offline status |
-| `POST` | `/api/logs/ingest` | multipart PX4/ArduPilot upload (`?fallback_synthetic=true`) |
+| `POST` | `/api/logs/ingest` | multipart PX4/ArduPilot upload (`?fallback_synthetic=true`, `?streaming=true`) |
 | `POST` | `/api/logs/synthetic` | deterministic demo log (`?seed=7`) |
 | `GET` | `/api/logs` | retained log summaries |
 | `GET` | `/api/logs/{id}` | full analysis + anomalies |
@@ -231,6 +234,9 @@ Reports are written to `/data/reports` inside the container (named volume `uav-d
 | `POST` | `/api/fleet/analyze` | multipart batch of up to 100 logs |
 | `POST` | `/api/fleet/scan` | scan a trusted local directory |
 | `GET` | `/api/fleet/summary` | fleet-wide aggregation |
+| `GET` | `/api/fleet/profiles` | per-airframe baseline profiles |
+| `POST` | `/api/fleet/profiles/recompute` | recompute profiles from retained analyses |
+| `GET` | `/api/disk` | data-directory and filesystem usage |
 | `GET` | `/api/docs` | OpenAPI UI |
 
 ## Configuration
@@ -246,23 +252,31 @@ Reports are written to `/data/reports` inside the container (named volume `uav-d
 | `BACKEND_URL` | `http://localhost:8000` | frontend build-time proxy target |
 | `API_KEYS` | empty | JSON object or `key:role` pairs; empty = local admin mode |
 | `AUTH_REQUIRED` | `false` | fail closed when no keys are configured |
-| `RATE_LIMIT` | `120` | requests per minute per client |
+| `RATE_LIMIT` | `120` | requests per minute per client (single-worker process-local limiter) |
+| `REPORT_RETENTION_DAYS` | `30` | delete report PDFs older than this |
+| `JOB_RETENTION_DAYS` | `7` | delete job records/temp upload dirs older than this |
+| `MAX_REPORTS` | `1000` | maximum retained report PDFs |
+| `REPORT_TIMEOUT_S` | `30` | async PDF generation timeout |
 | `MAX_BATCH` | `100` | maximum files per batch |
 
 ## Testing
 
 ```bash
 cd backend
-python -m pytest -q          # 18 tests: detectors, API, PDF, fleet, jobs, auth, metrics, CSV
+python -m pytest -q          # 33 tests: detectors, API, PDF, fleet, jobs, auth, metrics, CSV, retention, golden
 cd ../frontend
-npm run typecheck && npm run build
+npm run lint && npm run typecheck && npm run build
+npm run test:e2e             # Playwright smoke tests (starts backend + frontend)
+
+# Real-log / large-log benchmark (offline; point at a directory of .ulg/.bin/.csv)
+python -m scripts.real_log_benchmark --logs-dir ../logs --repeats 3 --output real-log-benchmark.json
 ```
 
 ## Security & air-gap posture
 
 * No CDN, web fonts, tile server, analytics or external API calls.
 * `Content-Security-Policy: default-src 'self'`, `X-Frame-Options: DENY`, `nosniff`, no-referrer.
-* Upload size and batch count limits; bounded retention; non-root containers; `cap_drop: ALL`.
+* Upload size and batch count limits; bounded retention; RBAC-protected metrics; non-root containers; `cap_drop: ALL`.
 * Directory scanning is intended for a trusted, locally mounted path on the workstation.
 * Detector outputs are decision support, not a certified airworthiness release.
 
@@ -313,7 +327,9 @@ docker-compose.yml
 
 ## Known limitations
 
-* SQLite log store (bounded to `MAX_LOGS`); reports and archives persist on the volume.
+* SQLite log store (bounded to `MAX_LOGS`); reports, jobs and archives persist on the volume and are pruned by retention policy.
+* Rate limiting is process-local; the container runs one uvicorn worker. Use a shared limiter such as Redis for multi-worker deployments.
+* Streaming ingestion is bounded-memory for CSV and bounded-output for `.ulg`/`.bin`; the underlying pyulog/pymavlink parsers still read the source file.
 * ArduPilot EKF innovation field names vary by firmware; the parser accepts any
   `*innov*` field in EKF/XKF/NKF messages.
 * PX4 `.ulg` array fields are read via pyulog's flattened `_0/_1/...` keys.
